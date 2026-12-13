@@ -96,6 +96,7 @@ async function loadStaff() {
     q(sb.from('orders').select('*, characters(nome), shop_items(*)').in('stato', ['richiesto', 'preparato']).order('created_at')),
     q(sb.from('characters').select('id,nome,crediti,classe,razza,is_mercante').order('nome'))]);
   S.so = o || []; S.sch = ch || [];
+    sel = new Set([...sel].filter(id => S.so.some(x => x.id === id)));
 }
 
 function printCards() {
