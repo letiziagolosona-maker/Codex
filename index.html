@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex Aeternum – Area giocatore</title>
+<style>
+:root{--bg:#1b2433;--card:#ece3cb;--ink:#1a1610;--mute:#6b624d;--line:#a8843d;--act:#2f6f73;--bad:#9b2c2c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#e9e4d4;font:16px/1.5 system-ui,sans-serif;padding:0 12px 48px}
+main{max-width:720px;margin:0 auto}
+h1,h2,h3{font-family:Georgia,'Times New Roman',serif;font-weight:700;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 0}
+header h1{font-size:1.35rem}
+nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px}
+nav button{flex:none;background:transparent;color:#e9e4d4;border:1px solid #4a5870;border-radius:4px;padding:8px 14px;font:inherit;cursor:pointer}
+nav button.on{background:var(--card);color:var(--ink);border-color:var(--card)}
+.card{background:var(--card);color:var(--ink);border:2px solid #0d0a05;outline:1px solid var(--line);outline-offset:-6px;border-radius:6px;padding:18px 20px;margin:12px 0}
+.card h3{font-size:1.1rem;margin-bottom:4px}
+.mute{color:var(--mute);font-size:.9rem}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:12px 0}
+.stat{border-top:2px solid var(--line);padding-top:6px}.stat b{display:block;font:700 1.6rem Georgia,serif}
+button.go{background:var(--act);color:#fff;border:0;border-radius:4px;padding:8px 14px;font:inherit;cursor:pointer;white-space:nowrap}
+button.go:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:3px solid #f0c667;outline-offset:2px}
+input{font:inherit;padding:10px;border-radius:4px;border:1px solid #4a5870;width:100%;margin:6px 0}
+#msg{position:fixed;left:12px;right:12px;bottom:12px;max-width:720px;margin:0 auto;padding:10px 14px;border-radius:4px;color:#fff}
+#msg:empty{display:none}#msg.ok{background:var(--act)}#msg.err{background:var(--bad)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:0 6px;font-size:.8rem;margin-right:4px}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+</head>
+<body>
+<main>
+<header><h1>Codex Aeternum</h1><span id="who"></span></header>
+<div id="app"></div>
+</main>
+<div id="msg" role="status"></div>
+<script>
+// 1) Incolla qui i dati del tuo progetto (Supabase > Project Settings > API). La chiave "anon" è pubblica per design.
+const SB_URL = 'https://jthstotbxdcsotoghuzi.supabase.co';
+const SB_KEY = 'sb_publishable_QMRzSvpJ3YsutMARv_lKuQ_dK3iTt6U';
+
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const CATS = ['motori', 'armamenti', 'difese', 'servizi'];
+let S = {}, tab = 'scheda', uid = null;
+let cart = [], confirming = false, sending = false;
+const price = p => S.c.is_mercante ? Math.ceil(p * 0.9) : p;
+
+function msg(t, err) {
+  const m = $('#msg'); m.textContent = t; m.className = err ? 'err' : 'ok';
+  clearTimeout(msg.t); msg.t = setTimeout(() => { m.textContent = ''; }, 4500);
+}
+async function rpc(fn, args) {
+  const { error } = await sb.rpc(fn, args);
+  if (error) { msg(error.message, true); return false; }
+  return true;
+}
+
+async function load() {
+  const q = (p) => p.then(r => r.data);
+  const [c, cfg, sk, own, items, orders, cat] = await Promise.all([
+    q(sb.from('character_sheet').select('*').eq('user_id', uid).maybeSingle()),
+    q(sb.from('config').select('*').maybeSingle()),
+    q(sb.from('skills').select('*').order('tier').order('nome')),
+    q(sb.from('character_skills').select('skill_id,evento')),
+    q(sb.from('shop_items').select('*').order('prezzo')),
+    q(sb.from('orders').select('*').order('created_at', { ascending: false })),
+    q(sb.from('ship_catalog').select('*').order('livello'))
+  ]);
+  S = { c, cfg: cfg || {}, sk: sk || [], own: (own || []).map(x => x.skill_id),
+        done: (own || []).some(x => x.evento === (cfg || {}).evento),
+        items: items || [], orders: orders || [], cat: cat || [], crew: null, lv: [], mem: [] };
+  if (c && c.crew_id) {
+    const [crew, lv, mem] = await Promise.all([
+      q(sb.from('crews').select('*').maybeSingle()), q(sb.from('ship_levels').select('*')), q(sb.rpc('crew_members'))]);
+    S.crew = crew; S.lv = lv || []; S.mem = mem || [];
+  }
+  render();
+}
+
+function render() {
+  const c = S.c, app = $('#app');
+  $('#who').innerHTML = '<button class="go" data-a="out">Esci</button>';
+  if (!c) { app.innerHTML = '<div class="card"><h3>Nessun personaggio collegato</h3><p>Questo account non ha ancora un personaggio. Scrivi allo staff con l\'email che hai usato per registrarti.</p></div>'; return; }
+  const cap = S.crew && S.crew.captain_id === c.id;
+  const tabs = [['scheda', 'Scheda'], ['level', 'Level up'], ['shop', 'Negozio']]
+    .concat(c.is_mercante ? [['adv', 'Mercato avanzato']] : [])
+    .concat(S.crew ? [['ciurma', 'Ciurma']] : []).concat(cap ? [['nave', 'Nave']] : []);
+  if (!tabs.some(t => t[0] === tab)) tab = 'scheda';
+  app.innerHTML = '<nav>' + tabs.map(t => `<button class="${t[0] === tab ? 'on' : ''}" data-a="tab" data-v="${t[0]}">${t[1]}</button>`).join('') + '</nav>' + views[tab]();
+}
+
+const views = {
+  scheda() {
+    const c = S.c, mine = S.sk.filter(s => S.own.includes(s.id));
+    return `<div class="card"><h2>${esc(c.nome)}</h2>
+      <div class="mute">${esc(c.razza)} · ${esc(c.classe)} · ${esc(c.formazione)} · TIER ${c.tier}</div>
+      ${c.pianeta ? `<div class="mute">Origine: ${esc(c.pianeta)}</div>` : ''}
+      <div class="stats">
+        <div class="stat">Forza<b>${c.forza_tot}</b></div><div class="stat">Agilità<b>${c.agilita_tot}</b></div>
+        <div class="stat">Punti Ferita<b>${c.pf_tot}</b></div><div class="stat">Ferite critiche<b>${c.ferite_max}</b></div>
+        <div class="stat">Slot inventario<b>${c.slot_tot}</b></div><div class="stat">Crediti<b>${c.crediti}</b></div>
+      </div>${c.storia ? `<h3>Storia</h3><p>${esc(c.storia)}</p>` : ''}</div>
+      <h3>Abilità</h3>${mine.length ? mine.map(skillCard).join('') : '<div class="card">Nessuna abilità ancora.</div>'}`;
+  },
+  level() {
+    const c = S.c;
+    const ok = s => !S.own.includes(s.id) && s.tier <= c.tier && (!s.classe || s.classe === c.classe)
+      && (!s.razza || s.razza === c.razza) && (s.requires || []).every(r => S.own.includes(r));
+    const list = S.sk.filter(ok);
+    const head = !S.cfg.levelup_aperto ? 'Il level up non è aperto: lo staff lo attiverà a fine evento.'
+      : S.done ? 'Hai già scelto la tua abilità per questo evento.' : `Scegli la tua nuova abilità per ${esc(S.cfg.evento)}.`;
+    const can = S.cfg.levelup_aperto && !S.done;
+    return `<div class="card"><h3>Level up</h3><p>${head}</p></div>` +
+      (list.length ? list.map(s => skillCard(s, can ? `<button class="go" data-a="pick" data-v="${esc(s.id)}">Scegli</button>` : '')).join('')
+        : '<div class="card">Nessuna abilità disponibile al momento.</div>');
+  },
+  shop() { return shopView(false); },
+  adv() { return shopView(true); },
+  ciurma() {
+    return `<div class="card"><h3>${esc(S.crew.nome)}</h3><div class="mute">${esc(S.crew.tipo)}</div></div>` +
+      S.mem.map(m => `<div class="card"><div class="row"><div><h3>${esc(m.nome)}</h3><div class="mute">${esc(m.razza)} · ${esc(m.classe)} · TIER ${m.tier}</div></div>${m.capitano ? '<span class="tag">Capitano</span>' : ''}</div></div>`).join('');
+  },
+  nave() {
+    return `<div class="card"><h3>Nave di ${esc(S.crew.nome)}</h3><p class="mute">Crediti disponibili: ${S.c.crediti}</p></div>` +
+      CATS.map(k => {
+        const cur = (S.lv.find(l => l.categoria === k) || {}).livello || 1;
+        const nx = S.cat.find(x => x.categoria === k && x.livello === cur + 1);
+        const body = nx ? `<p><b>${esc(nx.nome)}</b> – ${esc(nx.descrizione)}</p><div class="row"><span class="mute">${nx.costo} crediti · TIER ${nx.tier_min}</span>
+          <button class="go" data-a="ship" data-v="${nx.id}" ${S.c.crediti < nx.costo || S.c.tier < nx.tier_min ? 'disabled' : ''}>Potenzia</button></div>`
+          : '<p class="mute">Nessun potenziamento disponibile.</p>';
+        return `<div class="card"><h3>${k[0].toUpperCase() + k.slice(1)} · livello ${cur}</h3>${body}</div>`;
+      }).join('');
+  }
+};
+
+function skillCard(s, extra) {
+  const mods = [['PF', s.mod_pf], ['Forza', s.mod_forza], ['Agilità', s.mod_agilita], ['Slot', s.mod_slot]]
+    .filter(m => m[1]).map(m => `<span class="tag">${m[0]} ${m[1] > 0 ? '+' : ''}${m[1]}</span>`).join('');
+  return `<div class="card"><div class="row"><h3>${esc(s.nome)}</h3>${extra || ''}</div>
+    <div class="mute">TIER ${s.tier} · ${esc(s.classe || s.razza || 'Generica')}</div>
+    <p>${esc(s.descrizione)}</p>${mods}</div>`;
+}
+
+function cartView() {
+  const rows = cart.map((id, i) => { const it = S.items.find(x => x.id === id); return it ? { i, it, p: price(it.prezzo) } : null; }).filter(Boolean);
+  if (!rows.length) return '';
+  const tot = rows.reduce((a, r) => a + r.p, 0), left = S.c.crediti - tot;
+  const list = rows.map(r => `<div class="row" style="margin:6px 0"><span>${esc(r.it.nome)} · ${r.p} cr</span>
+    <button class="go" style="background:#6b624d" data-a="rm" data-v="${r.i}">Togli</button></div>`).join('');
+  const foot = left < 0
+    ? `<p><b>Crediti insufficienti:</b> ti mancano ${-left} crediti. Togli qualcosa dal carrello.</p>`
+    : confirming
+      ? `<p><b>Stai per spendere ${tot} crediti.</b> Te ne resteranno ${left}. Per annullare l'ordine dopo l'invio dovrai chiedere allo staff.</p>
+         <div class="row"><button class="go" data-a="send" ${sending ? 'disabled' : ''}>Conferma e paga</button><button class="go" style="background:#6b624d" data-a="back">Torna al carrello</button></div>`
+      : `<div class="row"><span>Totale <b>${tot} cr</b> · restano ${left}</span><button class="go" data-a="ask">Vai alla conferma</button></div>`;
+  return `<div class="card"><h3>Carrello</h3>${list}<hr style="border:0;border-top:1px solid var(--line)">${foot}</div>`;
+}
+
+function shopView(adv) {
+  const c = S.c;
+  const items = S.items.filter(i => i.attivo && (adv ? i.prezzo > 50 : i.prezzo <= 50));
+  const open = S.cfg.negozio_aperto;
+  const mine = S.orders.filter(o => o.stato !== 'annullato').slice(0, 8);
+  return `<div class="card"><h3>${adv ? 'Mercato avanzato' : 'Negozio'}</h3>
+    <p>Crediti: <b>${c.crediti}</b>. ${open ? 'Aggiungi gli oggetti al carrello e conferma: lo staff li prepara e li consegna prima dell\'evento.' : 'Il negozio è chiuso.'}${c.is_mercante ? ' Sconto Mercante 10% già applicato.' : ''}</p></div>` +
+    cartView() +
+    (items.length ? items.map(i => `<div class="card"><div class="row"><div><h3>${esc(i.nome)}</h3><p>${esc(i.descrizione)}</p></div>
+      <div style="text-align:right"><b>${price(i.prezzo)} cr</b><br><button class="go" data-a="add" data-v="${i.id}" ${open ? '' : 'disabled'}>Aggiungi</button></div></div></div>`).join('')
+      : '<div class="card">Nessun oggetto in vendita.</div>') +
+    (mine.length ? '<h3>I tuoi ordini</h3>' + mine.map(o => `<div class="card"><div class="row"><span>${esc(o.nome_item)}</span><span class="tag">${esc(o.stato)}</span></div></div>`).join('') : '');
+}
+
+const act = {
+  tab: v => { tab = v; render(); },
+  out: () => sb.auth.signOut(),
+  pick: async v => { if (await rpc('take_skill', { p_skill: v })) { msg('Abilità acquisita'); load(); } },
+  add: v => { cart.push(v); confirming = false; msg('Aggiunto al carrello'); render(); },
+  rm: v => { cart.splice(+v, 1); confirming = false; render(); },
+  ask: () => { confirming = true; render(); },
+  back: () => { confirming = false; render(); },
+  send: async () => {
+    if (sending) return;
+    sending = true; render();
+    const ok = await rpc('buy_cart', { p_items: cart });
+    sending = false; confirming = false;
+    if (ok) { cart = []; msg('Ordine inviato'); load(); } else render();
+  },
+  ship: async v => { if (await rpc('buy_ship_upgrade', { p_cat: v })) { msg('Nave potenziata'); load(); } }
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]');
+  if (b && act[b.dataset.a]) act[b.dataset.a](b.dataset.v);
+});
+
+function loginView() {
+  $('#who').innerHTML = '';
+  $('#app').innerHTML = `<div class="card"><h2>Accedi</h2><p class="mute">Usa l'email con cui lo staff ti ha registrato.</p>
+    <label>Email<input id="em" type="email" autocomplete="username"></label>
+    <label>Password<input id="pw" type="password" autocomplete="current-password"></label>
+    <div class="row"><button class="go" id="in">Entra</button><button class="go" id="up" style="background:#6b624d">Crea account</button></div></div>`;
+  $('#in').onclick = async () => {
+    const { error } = await sb.auth.signInWithPassword({ email: $('#em').value, password: $('#pw').value });
+    if (error) msg('Email o password non corretti', true);
+  };
+  $('#up').onclick = async () => {
+    const { error } = await sb.auth.signUp({ email: $('#em').value, password: $('#pw').value });
+    msg(error ? error.message : 'Account creato. Se richiesto, conferma l\'email e poi accedi.', !!error);
+  };
+}
+
+sb.auth.onAuthStateChange((_ev, session) => {
+  uid = session ? session.user.id : null;
+  if (!uid) { cart = []; confirming = false; }
+  uid ? load() : loginView();
+});
+</script>
+</body>
+</html>
