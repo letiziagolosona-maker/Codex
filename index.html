@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex Aeternum – Area giocatore</title>
+<style>
+:root{--bg:#1b2433;--card:#ece3cb;--ink:#1a1610;--mute:#6b624d;--line:#a8843d;--act:#2f6f73;--bad:#9b2c2c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#e9e4d4;font:16px/1.5 system-ui,sans-serif;padding:0 12px 48px}
+main{max-width:720px;margin:0 auto}
+h1,h2,h3{font-family:Georgia,'Times New Roman',serif;font-weight:700;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 0}
+header h1{font-size:1.35rem}
+nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:10px}
+nav button{flex:none;background:transparent;color:#e9e4d4;border:1px solid #4a5870;border-radius:4px;padding:8px 14px;font:inherit;cursor:pointer}
+nav button.on{background:var(--card);color:var(--ink);border-color:var(--card)}
+.card{background:var(--card);color:var(--ink);border:2px solid #0d0a05;outline:1px solid var(--line);outline-offset:-6px;border-radius:6px;padding:18px 20px;margin:12px 0}
+.card h3{font-size:1.1rem;margin-bottom:4px}
+.mute{color:var(--mute);font-size:.9rem}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin:12px 0}
+.stat{border-top:2px solid var(--line);padding-top:6px}.stat b{display:block;font:700 1.6rem Georgia,serif}
+button.go{background:var(--act);color:#fff;border:0;border-radius:4px;padding:8px 14px;font:inherit;cursor:pointer;white-space:nowrap}
+button.go:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible{outline:3px solid #f0c667;outline-offset:2px}
+input{font:inherit;padding:10px;border-radius:4px;border:1px solid #4a5870;width:100%;margin:6px 0}
+#msg{position:fixed;left:12px;right:12px;bottom:12px;max-width:720px;margin:0 auto;padding:10px 14px;border-radius:4px;color:#fff}
+#msg:empty{display:none}#msg.ok{background:var(--act)}#msg.err{background:var(--bad)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:3px;padding:0 6px;font-size:.8rem;margin-right:4px}
+#print{display:none}
+@media print{body{background:#fff}body>*{display:none!important}#print{display:flex!important;flex-wrap:wrap;gap:6mm;color:#000}
+.pc{display:flex;gap:2mm;break-inside:avoid}.face{width:85mm;height:55mm;border:1.5px solid #000;border-radius:3mm;padding:4mm;font:9pt/1.3 Georgia,serif;overflow:hidden}
+.face h3{font-size:12pt}.cod{font-size:7pt;letter-spacing:.05em}}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 12px;align-items:start}
+details>summary{color:#e9e4d4}
+@media print{@page{size:A4;margin:10mm}#print.sheet{display:block!important}.ps{font:9pt/1.3 Georgia,serif;color:#000}.phead{border-bottom:2px solid #000;margin-bottom:4mm}.phead h1{margin:0;font-size:20pt}
+.prow{display:grid;grid-template-columns:repeat(5,1fr);gap:3mm;margin-bottom:4mm}.pbox{border:1.5px solid #000;border-radius:2mm;text-align:center;padding:2mm}.pbox span{display:block;font-size:7pt;text-transform:uppercase}.pbox b{font-size:16pt}
+.pcols{display:grid;grid-template-columns:1fr 1.4fr;gap:5mm}.ps h2{font-size:10pt;border-bottom:1px solid #000;margin:3mm 0 1.5mm}.pab{margin-bottom:2mm;break-inside:avoid}.pslots{display:grid;grid-template-columns:repeat(2,1fr);gap:1.5mm}.pslot{border:1px solid #000;height:7mm;padding:0 1mm;font-size:7pt}.pnote{border:1px solid #000;height:30mm}}
+.dbt{border-collapse:collapse;width:100%;font-size:.85rem;background:var(--card);color:var(--ink)}.dbt th,.dbt td{border:1px solid #bdb08a;padding:4px 8px;white-space:nowrap;text-align:left}.dbt a{color:var(--act)}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+</head>
+<body>
+<main>
+<header><h1>Codex Aeternum</h1><span id="who"></span></header>
+<div id="app"></div>
+</main>
+<div id="print"></div>
+<div id="msg" role="status"></div>
+<script>
+// 1) Incolla qui i dati del tuo progetto (Supabase > Project Settings > API). La chiave "anon" è pubblica per design.
+const SB_URL = 'https://jthstotbxdcsotoghuzi.supabase.co';
+const SB_KEY = 'sb_publishable_QMRzSvpJ3YsutMARv_lKuQ_dK3iTt6U';
+
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const $ = s => document.querySelector(s);
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const CATS = ['motori', 'armamenti', 'difese', 'servizi'];
+let S = {}, tab = 'scheda', uid = null;
+let cart = [], confirming = false, sending = false, isStaff = false, sel = new Set(), mview = null, adm = null, lastSheet = null;
+let wz = { nome: '', storia: '', pianeta: '', razza: '', formazione: '', formazione2: '', scelta: '', classe: '', skills: [] };
+const isMerc = c => !!c && (c.is_mercante || c.formazione === 'Mercante' || c.formazione2 === 'Mercante');
+const price = p => isMerc(S.c) ? Math.ceil(p * 0.9) : p;
+
+function msg(t, err) {
+  const m = $('#msg'); m.textContent = t; m.className = err ? 'err' : 'ok';
+  clearTimeout(msg.t); msg.t = setTimeout(() => { m.textContent = ''; }, 4500);
+}
+async function rpc(fn, args) {
+  const { error } = await sb.rpc(fn, args);
+  if (error) { msg(error.message, true); return false; }
+  return true;
+}
+
+async function load() {
+  const { data: { user } } = await sb.auth.getUser();
+  const ic = user && user.user_metadata && user.user_metadata.invite_code;
+  if (ic) {
+    const { error } = await sb.rpc('claim_character', { p_code: ic });
+    await sb.auth.updateUser({ data: { invite_code: null } });
+    msg(error ? error.message : 'Personaggio collegato', !!error);
+  }
+  const sc = user && user.user_metadata && user.user_metadata.staff_code;
+  if (sc) {
+    const { error } = await sb.rpc('claim_staff', { p_code: sc });
+    await sb.auth.updateUser({ data: { staff_code: null } });
+    msg(error ? error.message : 'Account staff attivato', !!error);
+  }
+  const q = (p) => p.then(r => r.data);
+  const [cs, cfg, sk, own, items, orders, cat, st, bl] = await Promise.all([
+    q(sb.from('character_sheet').select('*').eq('user_id', uid).order('nome')),
+    q(sb.from('config').select('*').maybeSingle()),
+    q(sb.from('skills').select('*').order('tier').order('nome')),
+    q(sb.from('character_skills').select('skill_id,evento')),
+    q(sb.from('shop_items').select('*').order('prezzo')),
+    q(sb.from('orders').select('*').order('created_at', { ascending: false })),
+    q(sb.from('ship_catalog').select('*').order('livello')),
+    q(sb.from('staff').select('user_id').eq('user_id', uid).maybeSingle()),
+    q(sb.from('character_blocks').select('blocco,tier'))
+  ]);
+  isStaff = !!st;
+  const mine = cs || [];
+  const aid = (await sb.rpc('my_char_id')).data;
+  const c = isStaff ? null : (mine.find(x => x.id === aid) || mine[0] || null);
+  S = { c, mine, cfg: cfg || {}, sk: sk || [], own: (own || []).map(x => x.skill_id),
+        done: (own || []).some(x => x.evento === (cfg || {}).evento),
+        bl: bl || [], items: items || [], orders: orders || [], cat: cat || [], crew: null, lv: [], mem: [] };
+  if (c && c.crew_id) {
+    const [crew, lv, mem] = await Promise.all([
+      q(sb.from('crews').select('*').maybeSingle()), q(sb.from('ship_levels').select('*')), q(sb.rpc('crew_members'))]);
+    S.crew = crew; S.lv = lv || []; S.mem = mem || [];
+  }
+  if (c) {
+    S.tt = (await q(sb.rpc('transfer_targets'))) || [];
+    S.led = (await q(sb.from('ledger').select('*').order('created_at', { ascending: false }).limit(40))) || [];
+  }
+  if (c) {
+    S.inv = (await q(sb.from('inventory').select('*').order('nome'))) || [];
+    S.stiva = c.crew_id ? ((await q(sb.rpc('crew_stiva'))) || []) : [];
+    S.myinv = (await q(sb.rpc('my_invites'))) || [];
+    S.pending = []; S.itargets = [];
+    if (S.crew && S.crew.captain_id === c.id) {
+      S.pending = (await q(sb.rpc('crew_pending'))) || [];
+      S.itargets = (await q(sb.rpc('invite_targets'))) || [];
+    }
+  }
+  S.notif = (await q(sb.from('notifiche').select('*').order('created_at', { ascending: false }).limit(30))) || [];
+  {
+    const [ra, cl, fo] = await Promise.all([q(sb.from('races').select('*')), q(sb.from('classes').select('*')), q(sb.from('formazioni').select('*').order('nome'))]);
+    S.races = ra || []; S.classes = cl || []; S.forms = fo || [];
+  }
+  if (isStaff) await loadStaff();
+  render();
+}
+
+async function loadStaff() {
+  const q = p => p.then(r => r.data);
+  const [o, ch] = await Promise.all([
+    q(sb.from('orders').select('*, characters(nome), shop_items(*)').in('stato', ['richiesto', 'preparato']).order('created_at')),
+    q(sb.from('characters').select('id,nome,crediti,classe,razza,tier,crew_id,is_mercante,user_id,codice_invito,stato').order('nome').order('nome'))]);
+  S.so = o || []; S.sch = ch || [];
+  S.codes = (await q(sb.from('staff_codes').select('*').is('usato_da', null).order('created_at'))) || [];
+  S.stf = (await q(sb.rpc('staff_list'))) || [];
+  S.acc = (await q(sb.rpc('staff_accounts'))) || [];
+  S.crews = (await q(sb.from('crews').select('id,nome'))) || [];
+  S.dbc = (await q(sb.from('character_sheet').select('*').order('nome'))) || [];
+  S.dbk = (await q(sb.from('character_skills').select('character_id,skill_id').range(0, 9999))) || [];
+  S.sled = (await q(sb.from('ledger').select('*, characters(nome)').order('created_at', { ascending: false }).limit(60))) || [];
+  sel = new Set([...sel].filter(id => S.so.some(x => x.id === id)));
+}
+
+function staffCard() {
+  const cod = S.codes.map(x => `<div class="row" style="margin:4px 0"><span><b>${esc(x.code)}</b> <span class="mute">${esc(x.nota)}</span></span></div>`).join('') || '<p class="mute">Nessun codice libero.</p>';
+  const stf = S.stf.map(x => `<div class="row" style="margin:6px 0"><span>${esc(x.email)}${x.nome_pg ? ' <span class="mute">· PG: ' + esc(x.nome_pg) + '</span>' : ''}</span>${x.user_id === uid ? '<span class="tag">tu</span>' : `<button class="go" style="background:var(--bad)" data-a="rmstaff" data-v="${x.user_id}">Rimuovi</button>`}</div>`).join('');
+  return `<div class="card"><div class="row"><h3>Account staff</h3><button class="go" data-a="newcode">Genera codice</button></div>
+    <p class="mute">Chi si registra scegliendo "Staff" e inserendo un codice libero diventa staff. Ogni codice vale una volta.</p>
+    <h3 style="margin-top:10px">Codici liberi</h3>${cod}<h3 style="margin-top:10px">Staff attuale</h3>${stf}</div>`;
+}
+
+function dbTable() {
+  const em = Object.fromEntries(S.acc.map(a => [a.user_id, a.email])), cw = Object.fromEntries((S.crews || []).map(x => [x.id, x.nome]));
+  const cnt = {}, cap = {};
+  (S.dbk || []).forEach(k => { cnt[k.character_id] = (cnt[k.character_id] || 0) + 1; if (k.skill_id === 'capitano') cap[k.character_id] = 1; });
+  return { head: ['Nome', 'Giocatore', 'Razza', 'Classe', 'Formazione', 'TIER', 'PF', 'Forza', 'Agilità', 'Slot', 'Crediti', 'Ciurma', 'Capitano', 'Abilità', 'Stato'],
+    rows: (S.dbc || []).map(p => ({ id: p.id, cells: [p.nome, em[p.user_id] || (p.codice_invito ? 'codice ' + p.codice_invito : ''), p.razza, p.classe, p.formazione, p.tier, p.pf_tot, p.forza_tot, p.agilita_tot, p.slot_tot, p.crediti, cw[p.crew_id] || '', cap[p.id] ? 'Sì' : '', cnt[p.id] || 0, p.stato].map(x => x ?? '') })) };
+}
+function invSection(inv, c) {
+  const w = inv.filter(i => !i.in_stiva), st = inv.filter(i => i.in_stiva);
+  return `<div class="card"><h3>Inventario (${w.length}/${c.slot_tot})</h3>${w.map(i => `<div style="margin:4px 0"><b>${esc(i.nome)}</b> <span class="mute">${esc(i.codice)}</span></div>`).join('') || '<p class="mute">Nessun oggetto con te.</p>'}
+    ${st.length ? `<p class="mute" style="margin-top:8px">In stiva: ${st.map(i => esc(i.nome)).join(', ')}</p>` : ''}</div>`;
+}
+function invCard() {
+  return `<div class="card"><h3>Inventario (${adm.inv.length})</h3>${adm.inv.map(i => `<div class="row" style="margin:4px 0"><span><b>${esc(i.nome)}</b> <span class="mute">${esc(i.codice)}${i.in_stiva ? ' · in stiva' : ''}</span></span><button class="go" style="background:var(--bad)" data-a="rminv" data-v="${i.id}">Rimuovi</button></div>`).join('') || '<p class="mute">Vuoto.</p>'}
+    <input id="a_in" placeholder="Nome oggetto"><input id="a_id" placeholder="Descrizione"><button class="go" data-a="addinv">Aggiungi oggetto</button></div>`;
+}
+
+function printSheet(c, ids, inv) {
+  const held = (inv || []).filter(i => !i.in_stiva);
+  const mine = S.sk.filter(x => ids.includes(x.id)).sort((a, b) => a.tier - b.tier || a.nome.localeCompare(b.nome));
+  const fo = S.forms.find(x => x.nome === c.formazione), fo2 = S.forms.find(x => x.nome === c.formazione2);
+  const box = (l, v) => `<div class="pbox"><span>${l}</span><b>${v}</b></div>`;
+  $('#print').className = 'sheet';
+  $('#print').innerHTML = `<div class="ps"><div class="phead"><h1>${esc(c.nome)}</h1><div>${esc(c.razza)} · ${esc(c.classe)} · TIER ${c.tier}${c.pianeta ? ' · ' + esc(c.pianeta) : ''}</div></div>
+    <div class="prow">${box('Forza', c.forza_tot)}${box('Agilità', c.agilita_tot)}${box('Punti Ferita', c.pf_tot)}${box('Ferite critiche', '☐ '.repeat(c.ferite_max))}${box('Slot', c.slot_tot)}</div>
+    <div class="pcols"><div>${fo ? `<h2>Formazione: ${esc(fo.nome)}</h2><p>${esc(fo.descrizione)}</p>` : ''}${fo2 ? `<h2>Seconda formazione: ${esc(fo2.nome)}</h2><p>${esc(fo2.descrizione)}</p>` : ''}
+      <h2>Inventario</h2><div class="pslots">${Array.from({ length: c.slot_tot }, (_, i) => `<div class="pslot">${i + 1}${held[i] ? ' ' + esc(held[i].nome) : ''}</div>`).join('')}</div><h2>Note</h2><div class="pnote"></div></div>
+      <div><h2>Abilità</h2>${mine.map(x => `<div class="pab"><b>${esc(x.nome)}</b> <i>${x.gruppo === 'classe' ? 'TIER ' + x.tier : esc(x.gruppo)}</i><br>${esc(x.descrizione)}</div>`).join('')}</div></div></div>`;
+  window.print();
+}
+
+function printCards() {
+  $('#print').className = '';
+  const os = S.so.filter(o => sel.has(o.id));
+  $('#print').innerHTML = os.map(o => {
+    const i = o.shop_items || {}, cod = 'CA-' + o.id.slice(0, 6).toUpperCase();
+    return `<div class="pc"><div class="face"><div class="cod">${cod}</div><h3>${esc(o.nome_item)}</h3>
+      <p><b>Tipo</b> ${esc(i.tipo)} · <b>Affinità</b> ${esc(i.affinita)}</p><p>${esc(i.desc_narrativa || i.descrizione)}</p>
+      <small>Per: ${esc(o.characters && o.characters.nome)}</small></div>
+      <div class="face"><p>${esc(i.desc_gioco)}</p><p><b>Autenticità</b> ${esc(i.autenticita)}<br><b>Valore reale</b> ${i.prezzo} CR</p>
+      <div class="cod">CODEX AETERNUM</div></div></div>`;
+  }).join('');
+  window.print();
+}
+
+function render() {
+  const c = S.c, app = $('#app');
+  $('#who').innerHTML = '<button class="go" style="background:#6b624d" data-a="pw">Cambia password</button> <button class="go" data-a="out">Esci</button>';
+  const cap = c && S.crew && S.crew.captain_id === c.id;
+  const tabs = (c ? [['scheda', 'Scheda'], ['level', 'Level up'], ['shop', 'Negozio']]
+    .concat(isMerc(c) ? [['adv', 'Mercato avanzato']] : [])
+    .concat(S.crew || S.myinv.length ? [['ciurma', 'Ciurma' + (S.crew ? '' : ' (' + S.myinv.length + ')')]] : []).concat(cap ? [['nave', 'Nave']] : []).concat([['inv', 'Inventario'], ['crediti', 'Crediti'], ['notif', 'Notifiche' + ((S.notif || []).some(x => !x.letta) ? ' (' + S.notif.filter(x => !x.letta).length + ')' : '')], ['pgs', 'Personaggi']]) : isStaff ? [] : [['crea', 'Crea personaggio'], ['codice', 'Ho un codice invito']])
+    .concat(isStaff ? [['ordini', 'Staff: ordini'], ['pg', 'Staff: personaggi'], ['db', 'Staff: database'], ['scred', 'Staff: crediti'], ['acc', 'Staff: account'], ['ctrl', 'Staff: controllo']] : []);
+  if (!tabs.some(t => t[0] === tab)) tab = tabs[0][0];
+  app.innerHTML = '<nav>' + tabs.map(t => `<button class="${t[0] === tab ? 'on' : ''}" data-a="tab" data-v="${t[0]}">${t[1]}</button>`).join('') + '</nav>' + views[tab]();
+}
+
+const views = {
+  scheda() { return sheetView(S.c, S.own, false, S.inv); },
+  level() {
+    const c = S.c, bl = S.bl.map(x => x.blocco), taken = S.bl.map(x => x.tier);
+    const ok = s => !S.own.includes(s.id) && s.tier <= c.tier && (!s.classe || s.classe === c.classe)
+      && (!s.razza || s.razza === c.razza) && (s.tier < 2 || !s.blocco || bl.includes(s.blocco)) && (s.requires || []).every(r => S.own.includes(r));
+    const list = S.sk.filter(ok);
+    const blocks = [...new Map(S.sk.filter(s => s.blocco && s.tier >= 2 && s.classe === c.classe && s.tier <= c.tier && !taken.includes(s.tier)).map(s => [s.blocco, s.tier])).entries()];
+    const head = !S.cfg.levelup_aperto ? 'Il level up non è aperto: lo staff lo attiverà a fine evento.'
+      : S.done ? 'Hai già scelto la tua abilità per questo evento.' : `Scegli la tua nuova abilità per ${esc(S.cfg.evento)}.`;
+    const can = S.cfg.levelup_aperto && !S.done;
+    return `<div class="card"><h3>Level up</h3><p>${head}</p></div>` +
+      (blocks.length && S.cfg.levelup_aperto ? '<h3>Scegli un blocco di abilità</h3>' + blocks.map(([b, t]) => `<div class="card"><div class="row"><div><h3>${esc(b)}</h3><div class="mute">${S.sk.filter(x => x.blocco === b).map(x => esc(x.nome)).join(', ')}</div></div><button class="go" data-a="block" data-v="${esc(b)}">Scegli</button></div></div>`).join('') : '') +
+      (list.length ? '<h3>Abilità disponibili</h3>' + list.map(s => skillCard(s, can ? `<button class="go" data-a="pick" data-v="${esc(s.id)}">Scegli</button>` : '')).join('')
+        : '<div class="card">Nessuna abilità disponibile al momento.</div>');
+  },
+  shop() { return shopView(false); },
+  adv() { return shopView(true); },
+  ciurma() {
+    if (mview) return '<div class="card row"><button class="go" data-a="closemember">← Ciurma</button></div>' + sheetView(mview, mview.skills);
+    const inv = S.myinv.map(i => `<div class="card"><div class="row"><span>Invito nella ciurma <b>${esc(i.crew_nome)}</b><br><span class="mute">Capitano: ${esc(i.capitano)}</span></span>
+      <span><button class="go" data-a="inv_yes" data-v="${i.id}">Accetta</button> <button class="go" style="background:#6b624d" data-a="inv_no" data-v="${i.id}">Rifiuta</button></span></div></div>`).join('');
+    if (!S.crew) return '<div class="card"><h3>Ciurma</h3><p>Non fai parte di nessuna ciurma.</p></div>' + inv;
+    const cap = S.crew.captain_id === S.c.id;
+    return `<div class="card"><div class="row"><div><h3>${esc(S.crew.nome)}</h3><div class="mute">${esc(S.crew.tipo)} · ${S.mem.length}/8 membri</div></div>
+      ${cap ? '<button class="go" data-a="rename">Rinomina</button>' : '<button class="go" style="background:var(--bad)" data-a="leave">Lascia la ciurma</button>'}</div></div>` +
+      S.mem.map(m => `<div class="card"><div class="row"><div><h3>${esc(m.nome)}</h3><div class="mute">${esc(m.razza)} · ${esc(m.classe)} · TIER ${m.tier}</div></div>
+        <div>${m.capitano ? '<span class="tag">Capitano</span> ' : ''}<button class="go" data-a="member" data-v="${m.id}">Scheda</button>${cap && !m.capitano ? ` <button class="go" style="background:var(--bad)" data-a="kick" data-v="${m.id}">Rimuovi</button>` : ''}</div></div></div>`).join('') +
+      (cap ? `<div class="card"><h3>Invita nella ciurma</h3>${S.itargets.length ? `<div class="row"><select id="i_to" style="flex:1;font:inherit;padding:8px">${S.itargets.map(x => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select><button class="go" data-a="invite">Invita</button></div>` : '<p class="mute">Nessun personaggio disponibile da invitare.</p>'}
+        ${S.pending.length ? '<h3 style="margin-top:10px">Inviti in attesa</h3>' + S.pending.map(x => `<div class="row" style="margin:4px 0"><span>${esc(x.nome)}</span><button class="go" style="background:#6b624d" data-a="inv_cancel" data-v="${x.id}">Annulla</button></div>`).join('') : ''}</div>` : '');
+  },
+  ordini() {
+    if (!S.so.length) return '<div class="card">Nessun ordine da preparare.</div>';
+    return `<div class="card row"><span>Selezionati: ${sel.size}</span><span><button class="go" data-a="setdate" ${sel.size ? '' : 'disabled'}>Data consegna</button> <button class="go" data-a="print" ${sel.size ? '' : 'disabled'}>Stampa cartellini</button></span></div>` +
+      S.so.map(o => `<div class="card"><div class="row"><label><input type="checkbox" style="width:auto" data-a="sel" data-v="${o.id}" ${sel.has(o.id) ? 'checked' : ''}> <b>${esc(o.nome_item)}</b></label><span class="tag">${esc(o.stato)}</span></div>
+        <div class="mute">${esc(o.characters && o.characters.nome)} · ${o.prezzo_pagato} cr · ${esc(o.evento)}${o.data_consegna ? ' · consegna ' + new Date(o.data_consegna).toLocaleDateString('it-IT') : ''}</div>
+        <div class="row" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap">
+          <button class="go" data-a="st" data-v="${o.id}|preparato">Preparato</button><button class="go" data-a="st" data-v="${o.id}|consegnato">Consegnato</button>
+          <button class="go" style="background:var(--bad)" data-a="cancel" data-v="${o.id}">Annulla e rimborsa</button></div></div>`).join('');
+  },
+  pg() {
+    if (adm) return admView();
+    const em = Object.fromEntries(S.acc.map(a => [a.user_id, a.email])), cw = Object.fromEntries((S.crews || []).map(x => [x.id, x.nome]));
+    const f = (id, ph, t) => `<input id="${id}" placeholder="${ph}" type="${t || 'text'}">`;
+    const rows = S.sch.map(p => {
+      const own = p.user_id ? esc(em[p.user_id] || '') : 'Codice: <b>' + esc(p.codice_invito) + '</b>';
+      const key = esc(`${p.nome} ${p.razza} ${p.classe} ${em[p.user_id] || ''} ${cw[p.crew_id] || ''}`.toLowerCase());
+      return `<div class="card" data-s="${key}"><div class="row"><div><h3>${esc(p.nome)}</h3>
+        <div class="mute">${esc(p.razza)} · ${esc(p.classe)} · TIER ${p.tier}${p.is_mercante ? ' · Mercante' : ''}${p.stato === 'approvato' ? '' : ' · <b>In attesa</b>'}</div>
+        <div class="mute">${own}${p.crew_id ? ' · Ciurma: ' + esc(cw[p.crew_id]) : ''}</div></div><b>${p.crediti} cr</b></div>
+        <div class="row" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap"><button class="go" data-a="openadm" data-v="${p.id}">Scheda</button>
+        <button class="go" data-a="adj" data-v="${p.id}">Crediti</button><button class="go" style="background:var(--bad)" data-a="delchar" data-v="${p.id}">Elimina</button>${p.stato === 'approvato' ? '' : `<button class="go" data-a="approve" data-v="${p.id}">Approva</button>`}</div></div>`;
+    }).join('');
+    return `<div class="card"><h3>Personaggi (${S.sch.length})</h3><input data-f="pg" placeholder="Cerca per nome, razza, classe, email o ciurma"></div>${rows}
+      <details class="card"><summary style="cursor:pointer"><b>Nuovo personaggio</b></summary>
+      <p class="mute">Con l'email il personaggio si collega subito all'account (anche se ne ha già altri). Senza email ottieni un codice invito.</p>
+      ${f('n_em', 'Email (facoltativa)', 'email')}${f('n_no', 'Nome personaggio')}${f('n_ra', 'Razza')}${f('n_cl', 'Classe')}${f('n_fo', 'Formazione')}${f('n_pi', 'Pianeta')}${f('n_pf', 'PF iniziali', 'number')}${f('n_cr', 'Crediti iniziali', 'number')}
+      <button class="go" data-a="newchar">Crea personaggio</button></details>`;
+  },
+  acc() {
+    const d = t => t ? new Date(t).toLocaleDateString('it-IT') : 'mai';
+    return `<div class="card"><h3>Account (${S.acc.length})</h3><p class="mute">Le password sono cifrate e nessuno può leggerle. Se un giocatore la dimentica, imposta tu una nuova password temporanea e fagliela cambiare da "Cambia password".</p></div>` +
+      S.acc.map(a => `<div class="card"><div class="row"><div><h3>${esc(a.email)}</h3>
+        <div class="mute">${esc(a.ruolo)}${a.nome_pg ? ' · PG: ' + esc(a.nome_pg) : ' · nessun personaggio'}</div>
+        <div class="mute">Creato ${d(a.creato)} · ultimo accesso ${d(a.ultimo_accesso)}${a.confermato ? '' : ' · <b>email non confermata</b>'}</div></div></div>
+        <div class="row" style="margin-top:8px;justify-content:flex-start;flex-wrap:wrap">
+          <button class="go" data-a="setpw" data-v="${a.user_id}">Nuova password</button>
+          ${a.confermato ? '' : `<button class="go" data-a="confmail" data-v="${a.user_id}">Conferma email</button>`}
+          ${a.character_id ? `<button class="go" style="background:#6b624d" data-a="unlink" data-v="${a.character_id}">Scollega PG</button>` : ''}
+          ${a.user_id === uid ? '' : `<button class="go" style="background:var(--bad)" data-a="delacc" data-v="${a.user_id}">Elimina</button>`}</div></div>`).join('');
+  },
+  ctrl() { return views.ctrlBase() + staffCard(); },
+  ctrlBase() {
+    const g = S.cfg, b = k => `<button class="go" data-a="cfg" data-v="${k}">${g[k] ? 'Chiudi' : 'Apri'}</button>`;
+    return `<div class="card row"><span>Evento corrente: <b>${esc(g.evento)}</b></span><button class="go" data-a="evt">Cambia evento</button></div>
+      <div class="card row"><span>Level up: <b>${g.levelup_aperto ? 'aperto' : 'chiuso'}</b></span>${b('levelup_aperto')}</div>
+      <div class="card row"><span>Negozio: <b>${g.negozio_aperto ? 'aperto' : 'chiuso'}</b></span>${b('negozio_aperto')}</div>
+      <div class="card row"><span>Stiva (deposito e ritiro): <b>${g.stiva_aperta ? 'aperta' : 'chiusa'}</b></span>${b('stiva_aperta')}</div>`;
+  },
+  notif() {
+    const d = t => new Date(t).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+    return '<div class="card"><h3>Notifiche</h3></div>' + (S.notif.map(n => `<div class="card"><div class="row"><span>${esc(n.testo)}<br><span class="mute">${d(n.created_at)}</span></span>${(S.fresh || []).includes(n.id) ? '<span class="tag">Nuova</span>' : ''}</div></div>`).join('') || '<div class="card">Nessuna notifica.</div>');
+  },
+  inv() {
+    const open = S.cfg.stiva_aperta, mine = S.inv.filter(i => !i.in_stiva);
+    const item = (i, b) => `<div class="card"><div class="row"><div><h3>${esc(i.nome)}</h3><div class="mute">${esc(i.codice)}${i.proprietario ? ' · di ' + esc(i.proprietario) : ''}</div>${i.descrizione ? `<p>${esc(i.descrizione)}</p>` : ''}</div>${b}</div></div>`;
+    return `<div class="card"><h3>Inventario</h3><p class="mute">${open ? 'La stiva è aperta: puoi depositare e ritirare oggetti.' : 'La stiva è chiusa: lo staff la apre nei momenti di deposito.'}</p></div>
+      <h3>Con me (${mine.length}/${S.c.slot_tot})</h3>` + (mine.map(i => item(i, `<button class="go" data-a="tostiva" data-v="${i.id}" ${open && S.crew ? '' : 'disabled'}>Lascia in stiva</button>`)).join('') || '<div class="card">Nessun oggetto.</div>')
+      + (S.crew ? `<h3 style="margin-top:16px">Stiva della nave (${S.stiva.length}/${S.crew.stiva_cap})</h3>` + (S.stiva.map(i => item(i, `<button class="go" data-a="toco" data-v="${i.id}" ${open ? '' : 'disabled'}>Prendi</button>`)).join('') || '<div class="card">La stiva è vuota.</div>') : '<p class="mute">Non fai parte di una ciurma: niente stiva.</p>');
+  },
+  db() {
+    const t = dbTable();
+    return `<div class="card"><div class="row"><h3>Database personaggi (${t.rows.length})</h3><button class="go" data-a="csv">Esporta CSV</button></div><input data-f="db" placeholder="Filtra le righe"></div>
+      <div style="overflow-x:auto"><table class="dbt"><thead><tr>${t.head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr data-s="${esc(r.cells.join(' ').toLowerCase())}">${r.cells.map((x, i) => `<td>${i === 0 ? `<a href="#" data-a="dbopen" data-v="${r.id}">${esc(x)}</a>` : esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  },
+  crediti() {
+    const d = t => new Date(t).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+    return `<div class="card"><h3>Crediti: ${S.c.crediti}</h3><p class="mute">Invia crediti a un altro personaggio o cedili allo staff. La causale è obbligatoria e l'operazione non si può annullare da qui.</p>
+      <label>Destinatario<select id="t_to" style="width:100%;font:inherit;padding:10px;margin:6px 0"><option value="">Staff (cessione)</option>${S.tt.map(x => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select></label>
+      <input id="t_amt" type="number" min="1" placeholder="Importo"><input id="t_cau" placeholder="Causale (es. pagamento riparazioni)">
+      <button class="go" data-a="transfer">Invia</button></div><h3>Ultimi movimenti</h3>` +
+      (S.led.map(l => `<div class="card"><div class="row"><span>${esc(l.motivo)}<br><span class="mute">${d(l.created_at)}</span></span><b style="color:${l.delta < 0 ? 'var(--bad)' : 'var(--act)'}">${l.delta > 0 ? '+' : ''}${l.delta}</b></div></div>`).join('') || '<div class="card">Nessun movimento.</div>');
+  },
+  scred() {
+    const d = t => new Date(t).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+    return '<div class="card"><h3>Ultimi movimenti di crediti</h3><p class="mute">Qui compaiono anche le cessioni allo staff.</p></div>' +
+      S.sled.map(l => `<div class="card"><div class="row"><span><b>${esc(l.characters && l.characters.nome)}</b> · ${esc(l.motivo)}<br><span class="mute">${d(l.created_at)}</span></span><b>${l.delta > 0 ? '+' : ''}${l.delta}</b></div></div>`).join('');
+  },
+  pgs() {
+    return '<h3>I miei personaggi</h3>' + S.mine.map(m => `<div class="card"><div class="row"><div><h3>${esc(m.nome)}</h3><div class="mute">${esc(m.razza)} · ${esc(m.classe)} · TIER ${m.tier}${m.stato === 'approvato' ? '' : ' · in attesa'}</div></div>
+      ${m.id === S.c.id ? '<span class="tag">In uso</span>' : `<button class="go" data-a="usechar" data-v="${m.id}">Usa</button>`}</div></div>`).join('')
+      + '<h3 style="margin-top:18px">Nuovo personaggio</h3>' + views.crea() + views.codice();
+  },
+  codice() {
+    return '<div class="card"><h3>Collega il tuo personaggio</h3><p>Se lo staff ti ha già creato il personaggio, inserisci il codice invito.</p><input id="codice" placeholder="Codice invito" autocapitalize="characters"><button class="go" data-a="claim">Collega</button></div>';
+  },
+  crea() {
+    const opt = (list, cur, key) => '<option value="">Scegli...</option>' + list.map(x => `<option ${x[key] === cur ? 'selected' : ''}>${esc(x[key])}</option>`).join('');
+    const ra = S.races.find(x => x.nome === wz.razza), cl = S.classes.find(x => x.nome === wz.classe);
+    const fo = S.forms.find(x => x.nome === wz.formazione), fo2 = S.forms.find(x => x.nome === wz.formazione2);
+    const have = fo ? fo.skill_ids.concat(wz.scelta ? [wz.scelta] : []) : [];
+    const pool = S.sk.filter(x => x.tier === 1 && !(x.requires || []).length && !have.includes(x.id) && ((wz.classe && x.classe === wz.classe) || x.gruppo === 'generica' || (x.gruppo === 'capitano' && !(x.requires || []).length) || (wz.razza && x.razza === wz.razza)));
+    const grp = x => x.gruppo === 'capitano' ? 'Capitano' : x.classe ? 'Classe' : x.razza ? 'Razziale' : 'Generica';
+    const sel = (k, label, list, extra) => `<label>${label}<select data-w="${k}">${opt(list, wz[k], 'nome')}</select></label>${extra || ''}`;
+    return `<div class="card"><h3>Crea il tuo personaggio</h3>
+      <p class="mute">Alla creazione hai razza, formazione, classe e 2 abilità iniziali. La Narrazione leggerà la tua storia e approverà il personaggio.</p>
+      <label>Nome<input data-t="nome" value="${esc(wz.nome)}"></label>
+      <label>Storia<textarea data-t="storia" rows="5" style="width:100%;font:inherit;padding:10px">${esc(wz.storia)}</textarea></label>
+      <label>Pianeta minore di origine (facoltativo)<input data-t="pianeta" value="${esc(wz.pianeta)}"></label>
+      ${sel('razza', 'Razza', S.races, ra ? `<p class="mute">${esc(ra.riepilogo)}</p>` : '')}
+      ${sel('formazione', 'Formazione', S.forms, fo ? `<p class="mute">${esc(fo.descrizione)}</p>` : '')}
+      ${fo && fo.skill_scelta.length ? `<label>Conoscenza a scelta<select data-w="scelta"><option value="">Scegli...</option>${fo.skill_scelta.map(id => { const k = S.sk.find(x => x.id === id); return `<option value="${esc(id)}" ${wz.scelta === id ? 'selected' : ''}>${esc(k ? k.nome : id)}</option>`; }).join('')}</select></label>` : ''}
+      ${wz.razza === 'Umano' ? sel('formazione2', 'Seconda Formazione (solo la capacità unica)', S.forms.filter(x => x.nome !== wz.formazione), fo2 ? `<p class="mute">${esc(fo2.descrizione)}</p>` : '') : ''}
+      ${sel('classe', 'Classe', S.classes, cl ? `<p class="mute">PF iniziali della classe: ${cl.pf_base}</p>` : '')}
+      <h3 style="margin-top:12px">Abilità iniziali (scegline 2, almeno una di classe)</h3>
+      ${pool.length ? pool.map(x => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="checkbox" style="width:auto;margin-top:6px" data-w="skill" value="${esc(x.id)}" ${wz.skills.includes(x.id) ? 'checked' : ''}><span><b>${esc(x.nome)}</b> <span class="tag">${grp(x)}</span><br><span class="mute">${esc(x.descrizione)}</span></span></label>`).join('') : '<p class="mute">Scegli razza e classe per vedere le abilità.</p>'}
+      <div class="row" style="margin-top:12px"><span class="mute">Scelte: ${wz.skills.length}/2</span><button class="go" data-a="create">Invia personaggio</button></div></div>`;
+  },
+  nave() {
+    return `<div class="card"><h3>Nave di ${esc(S.crew.nome)}</h3><p class="mute">Crediti disponibili: ${S.c.crediti}</p></div>` +
+      CATS.map(k => {
+        const cur = (S.lv.find(l => l.categoria === k) || {}).livello || 1;
+        const nx = S.cat.find(x => x.categoria === k && x.livello === cur + 1);
+        const body = nx ? `<p><b>${esc(nx.nome)}</b> – ${esc(nx.descrizione)}</p><div class="row"><span class="mute">${nx.costo} crediti · TIER ${nx.tier_min}</span>
+          <button class="go" data-a="ship" data-v="${nx.id}" ${S.c.crediti < nx.costo || S.c.tier < nx.tier_min ? 'disabled' : ''}>Potenzia</button></div>`
+          : '<p class="mute">Nessun potenziamento disponibile.</p>';
+        return `<div class="card"><h3>${k[0].toUpperCase() + k.slice(1)} · livello ${cur}</h3>${body}</div>`;
+      }).join('');
+  }
+};
+
+function skillGroups(ids, c, rm) {
+  const mine = S.sk.filter(s => ids.includes(s.id));
+  const fo = S.forms.find(x => x.nome === c.formazione), fids = fo ? fo.skill_ids : [];
+  const card = s => skillCard(s, rm ? `<button class="go" style="background:var(--bad)" data-a="rmskill" data-v="${esc(s.id)}">Rimuovi</button>` : '');
+  const g = (t, l) => l.length ? `<details open><summary style="cursor:pointer;margin:14px 0 4px"><b>${t}</b> (${l.length})</summary>${l.map(card).join('')}</details>` : '';
+  const rest = mine.filter(s => !fids.includes(s.id)), cls = rest.filter(s => s.gruppo === 'classe');
+  return g('Da Formazione', mine.filter(s => fids.includes(s.id)))
+    + [1, 2, 3, 4].map(t => g(`Classe ${esc(c.classe || '')} · TIER ${t}`, cls.filter(s => s.tier === t))).join('')
+    + g('Razziali', rest.filter(s => s.gruppo === 'razziale')) + g('Generiche', rest.filter(s => s.gruppo === 'generica'))
+    + g('Capitano', rest.filter(s => s.gruppo === 'capitano'))
+    + g('Altre', rest.filter(s => !['classe', 'razziale', 'generica', 'capitano'].includes(s.gruppo)));
+}
+
+function sheetView(c, ids, rm, inv) {
+  lastSheet = { c, ids, inv };
+  const fo = S.forms.find(x => x.nome === c.formazione), fo2 = S.forms.find(x => x.nome === c.formazione2);
+  const cr = c.crediti === undefined ? '' : `<div class="stat">Crediti<b>${c.crediti}</b></div>`;
+  return (c.stato === 'approvato' ? '' : '<div class="card"><b>In attesa di approvazione.</b> La Narrazione leggerà la storia e confermerà il personaggio.</div>') +
+    `<div class="cols"><div class="card"><div class="row"><h2>${esc(c.nome)}</h2><button class="go" data-a="printsheet">Stampa scheda</button></div><div class="mute">${esc(c.razza)} · ${esc(c.classe)} · TIER ${c.tier}</div>
+      ${c.pianeta ? `<div class="mute">Origine: ${esc(c.pianeta)}</div>` : ''}
+      <div class="stats"><div class="stat">Forza<b>${c.forza_tot}</b></div><div class="stat">Agilità<b>${c.agilita_tot}</b></div>
+        <div class="stat">Punti Ferita<b>${c.pf_tot}</b></div><div class="stat">Ferite critiche<b>${c.ferite_max}</b></div>
+        <div class="stat">Slot inventario<b>${c.slot_tot}</b></div>${cr}</div>
+      ${c.storia ? `<h3>Storia</h3><p>${esc(c.storia)}</p>` : ''}</div>
+    ${fo ? `<div class="card"><div class="mute">Formazione</div><h3>${esc(fo.nome)}</h3><p>${esc(fo.descrizione)}</p>
+      ${fo2 ? `<div class="mute" style="margin-top:10px">Seconda formazione</div><h3>${esc(fo2.nome)}</h3><p>${esc(fo2.descrizione)}</p>` : ''}</div>` : ''}</div>` + (inv ? invSection(inv, c) : '') + skillGroups(ids, c, rm);
+}
+
+function admView() {
+  const c = adm.c;
+  const sel = (k, label, list) => `<label>${label}<select id="a_${k}"><option value="">—</option>${list.map(x => `<option ${x.nome === c[k] ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>`;
+  const f = (k, label, t) => `<label>${label}<input id="a_${k}" type="${t || 'text'}" value="${esc(c[k])}"></label>`;
+  const free = S.sk.filter(x => !adm.own.includes(x.id));
+  const blocks = [...new Set(S.sk.filter(x => x.blocco && x.tier >= 2).map(x => x.blocco))].filter(b => !adm.bl.some(x => x.blocco === b));
+  return `<div class="card row"><button class="go" data-a="closeadm">← Elenco</button><span><span class="tag">${esc(c.stato)}</span> <button class="go" style="background:var(--bad)" data-a="delchar" data-v="${c.id}">Elimina personaggio</button></span></div>
+    <div class="card"><h3>Modifica ${esc(c.nome)}</h3>
+      ${f('nome', 'Nome')}${sel('razza', 'Razza', S.races)}${sel('classe', 'Classe', S.classes)}${sel('formazione', 'Formazione', S.forms)}${sel('formazione2', 'Seconda formazione (Umani)', S.forms)}
+      ${f('pianeta', 'Pianeta')}${f('tier', 'TIER', 'number')}${f('forza', 'Forza base', 'number')}${f('agilita', 'Agilità base', 'number')}${f('pf', 'PF base (classe + razza)', 'number')}${f('ferite_max', 'Ferite Critiche max', 'number')}${f('slot', 'Slot base', 'number')}
+      <label>Stato<select id="a_stato">${['in_attesa', 'approvato'].map(x => `<option ${c.stato === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label style="display:flex;gap:8px;align-items:center"><input id="a_is_mercante" type="checkbox" style="width:auto" ${c.is_mercante ? 'checked' : ''}> Mercante</label>
+      <label>Storia<textarea id="a_storia" rows="5" style="width:100%;font:inherit;padding:10px">${esc(c.storia)}</textarea></label>
+      <p class="mute">Totali: PF ${c.pf_tot} · Forza ${c.forza_tot} · Agilità ${c.agilita_tot} · Slot ${c.slot_tot} · Crediti ${c.crediti} (si modificano da "Crediti")</p>
+      <button class="go" data-a="saveadm">Salva modifiche</button></div>
+    <div class="card"><h3>Abilità e blocchi</h3>
+      <div class="row"><select id="a_addskill" style="flex:1;font:inherit;padding:8px">${free.map(x => `<option value="${esc(x.id)}">${esc(x.nome)} (${esc(x.classe || x.razza || 'Generica')} T${x.tier})</option>`).join('')}</select><button class="go" data-a="addskill">Aggiungi abilità</button></div>
+      <div class="row" style="margin-top:8px"><select id="a_addblock" style="flex:1;font:inherit;padding:8px">${blocks.map(b => `<option>${esc(b)}</option>`).join('')}</select><button class="go" data-a="addblock">Aggiungi blocco</button></div>
+      <p style="margin-top:8px">${adm.bl.map(x => `<span class="tag">${esc(x.blocco)} <a href="#" data-a="rmblock" data-v="${esc(x.blocco)}" style="color:var(--bad)">×</a></span>`).join('') || '<span class="mute">Nessun blocco scelto.</span>'}</p></div>` + invCard() + skillGroups(adm.own, c, true);
+}
+
+async function openAdm(id) {
+  const q = p => p.then(r => r.data);
+  const [c, own, bl, inv] = await Promise.all([q(sb.from('character_sheet').select('*').eq('id', id).maybeSingle()),
+    q(sb.from('character_skills').select('skill_id').eq('character_id', id)), q(sb.from('character_blocks').select('blocco,tier').eq('character_id', id)), q(sb.from('inventory').select('*').eq('character_id', id).order('nome'))]);
+  adm = { id, c, own: (own || []).map(x => x.skill_id), bl: bl || [], inv: inv || [] }; render();
+}
+async function admDo(p, ok) { const { error } = await p; if (error) return msg(error.message, true); msg(ok); await load(); await openAdm(adm.id); }
+
+function skillCard(s, extra) {
+  const mods = [['PF', s.mod_pf], ['Forza', s.mod_forza], ['Agilità', s.mod_agilita], ['Slot', s.mod_slot]]
+    .filter(m => m[1]).map(m => `<span class="tag">${m[0]} ${m[1] > 0 ? '+' : ''}${m[1]}</span>`).join('');
+  return `<div class="card"><div class="row"><h3>${esc(s.nome)}</h3>${extra || ''}</div>
+    <div class="mute">TIER ${s.tier} · ${esc(s.classe || s.razza || 'Generica')}${s.blocco && s.tier >= 2 ? ' · ' + esc(s.blocco.replace(/^Tier \d /, '')) : ''}</div>
+    <p>${esc(s.descrizione)}</p>${s.prereq_note ? `<p class="mute">Prerequisito: ${esc(s.prereq_note)}</p>` : ''}${mods}</div>`;
+}
+
+function cartView() {
+  const rows = cart.map((id, i) => { const it = S.items.find(x => x.id === id); return it ? { i, it, p: price(it.prezzo) } : null; }).filter(Boolean);
+  if (!rows.length) return '';
+  const tot = rows.reduce((a, r) => a + r.p, 0), left = S.c.crediti - tot;
+  const list = rows.map(r => `<div class="row" style="margin:6px 0"><span>${esc(r.it.nome)} · ${r.p} cr</span>
+    <button class="go" style="background:#6b624d" data-a="rm" data-v="${r.i}">Togli</button></div>`).join('');
+  const foot = left < 0
+    ? `<p><b>Crediti insufficienti:</b> ti mancano ${-left} crediti. Togli qualcosa dal carrello.</p>`
+    : confirming
+      ? `<p><b>Stai per spendere ${tot} crediti.</b> Te ne resteranno ${left}. Per annullare l'ordine dopo l'invio dovrai chiedere allo staff.</p>
+         <div class="row"><button class="go" data-a="send" ${sending ? 'disabled' : ''}>Conferma e paga</button><button class="go" style="background:#6b624d" data-a="back">Torna al carrello</button></div>`
+      : `<div class="row"><span>Totale <b>${tot} cr</b> · restano ${left}</span><button class="go" data-a="ask">Vai alla conferma</button></div>`;
+  return `<div class="card"><h3>Carrello</h3>${list}<hr style="border:0;border-top:1px solid var(--line)">${foot}</div>`;
+}
+
+function shopView(adv) {
+  const c = S.c;
+  const items = S.items.filter(i => i.attivo && (adv ? i.prezzo > 50 : i.prezzo <= 50));
+  const open = S.cfg.negozio_aperto;
+  const mine = S.orders.filter(o => o.stato !== 'annullato').slice(0, 8);
+  return `<div class="card"><h3>${adv ? 'Mercato avanzato' : 'Negozio'}</h3>
+    <p>Crediti: <b>${c.crediti}</b>. ${open ? 'Aggiungi gli oggetti al carrello e conferma: lo staff li prepara e li consegna prima dell\'evento.' : 'Il negozio è chiuso.'}${isMerc(c) ? ' Sconto Mercante 10% già applicato.' : ''}</p></div>` +
+    cartView() +
+    (items.length ? items.map(i => `<div class="card"><div class="row"><div><h3>${esc(i.nome)}</h3><p>${esc(i.descrizione)}</p></div>
+      <div style="text-align:right"><b>${price(i.prezzo)} cr</b><br><button class="go" data-a="add" data-v="${i.id}" ${open ? '' : 'disabled'}>Aggiungi</button></div></div></div>`).join('')
+      : '<div class="card">Nessun oggetto in vendita.</div>') +
+    (mine.length ? '<h3>I tuoi ordini</h3>' + mine.map(o => `<div class="card"><div class="row"><span>${esc(o.nome_item)}</span><span class="tag">${esc(o.stato)}${o.data_consegna ? ' · consegna ' + new Date(o.data_consegna).toLocaleDateString('it-IT') : ''}</span></div></div>`).join('') : '');
+}
+
+const act = {
+  tab: v => { tab = v; mview = null; adm = null;
+    if (v === 'notif') { S.fresh = S.notif.filter(n => !n.letta).map(n => n.id); if (S.fresh.length) sb.from('notifiche').update({ letta: true }).in('id', S.fresh).then(() => { S.notif.forEach(n => { n.letta = true; }); render(); }); }
+    render(); },
+  out: () => sb.auth.signOut(),
+  pick: async v => { if (await rpc('take_skill', { p_skill: v })) { msg('Abilità acquisita'); load(); } },
+  sel: v => { sel.has(v) ? sel.delete(v) : sel.add(v); render(); },
+  print: () => printCards(),
+  st: async v => { const [id, stato] = v.split('|'); if (await rpc('staff_set_order', { p_order: id, p_stato: stato, p_data: null })) { msg('Aggiornato'); load(); } },
+  cancel: async v => { if (confirm('Annullare l\'ordine e rimborsare i crediti?') && await rpc('staff_cancel_order', { p_order: v })) { msg('Ordine annullato e rimborsato'); load(); } },
+  adj: async v => { const d = parseInt(prompt('Crediti da aggiungere (negativo per togliere):'), 10); if (!d) return; const m = prompt('Motivo:') || 'Modifica staff'; if (await rpc('staff_adjust', { p_char: v, p_delta: d, p_motivo: m })) { msg('Crediti aggiornati'); load(); } },
+  newchar: async () => { const g = i => $('#' + i).value.trim(); if (await rpc('staff_new_char', { p_email: g('n_em'), p_nome: g('n_no'), p_razza: g('n_ra'), p_classe: g('n_cl'), p_formazione: g('n_fo'), p_pianeta: g('n_pi'), p_pf: +g('n_pf') || 2, p_crediti: +g('n_cr') || 0 })) { msg('Personaggio creato'); load(); } },
+  cfg: async v => { const { error } = await sb.from('config').update({ [v]: !S.cfg[v] }).eq('id', 1); if (error) msg(error.message, true); else load(); },
+  evt: async () => { const n = prompt('Nome del nuovo evento (azzera il limite di un level up per evento):', S.cfg.evento); if (!n) return; const { error } = await sb.from('config').update({ evento: n.trim() }).eq('id', 1); if (error) msg(error.message, true); else load(); },
+  block: async v => { if (await rpc('take_block', { p_blocco: v })) { msg('Blocco scelto'); load(); } },
+  claim: async () => { if (await rpc('claim_character', { p_code: $('#codice').value })) { msg('Personaggio collegato'); load(); } },
+  approve: async v => { const { error } = await sb.from('characters').update({ stato: 'approvato' }).eq('id', v); if (error) msg(error.message, true); else { msg('Personaggio approvato'); load(); } },
+  create: async () => {
+    if (await rpc('create_character', { p_nome: wz.nome, p_storia: wz.storia, p_pianeta: wz.pianeta, p_razza: wz.razza, p_formazione: wz.formazione,
+      p_formazione2: wz.formazione2, p_scelta: wz.scelta, p_classe: wz.classe, p_skills: wz.skills })) { msg('Personaggio inviato alla Narrazione'); wz = { nome: '', storia: '', pianeta: '', razza: '', formazione: '', formazione2: '', scelta: '', classe: '', skills: [] }; tab = 'scheda'; load(); }
+  },
+  newcode: async () => { const n = prompt('Per chi è questo codice? (nota)'); if (n === null) return; if (await rpc('staff_new_code', { p_nota: n })) load(); },
+  rmstaff: async v => { if (!confirm('Togliere i permessi staff a questo account?')) return; const { error } = await sb.from('staff').delete().eq('user_id', v); if (error) msg(error.message, true); else { msg('Staff rimosso'); load(); } },
+  pw: async () => { const n = prompt('Nuova password (minimo 8 caratteri):'); if (!n) return; const { error } = await sb.auth.updateUser({ password: n }); msg(error ? error.message : 'Password cambiata', !!error); },
+  setpw: async v => { const a = S.acc.find(x => x.user_id === v); const n = prompt('Nuova password temporanea per ' + a.email + ' (minimo 8 caratteri):'); if (!n) return; if (await rpc('staff_set_password', { p_user: v, p_password: n })) msg('Password impostata. Comunicala al giocatore.'); },
+  confmail: async v => { if (await rpc('staff_confirm_email', { p_user: v })) { msg('Email confermata'); load(); } },
+  unlink: async v => { if (confirm('Scollegare il personaggio dall\'account? Verrà creato un nuovo codice invito.') && await rpc('staff_unlink_char', { p_char: v })) { msg('Personaggio scollegato'); load(); } },
+  delacc: async v => { const a = S.acc.find(x => x.user_id === v); if (confirm('Eliminare definitivamente l\'account ' + a.email + '? Il personaggio resta, scollegato.') && await rpc('staff_delete_account', { p_user: v })) { msg('Account eliminato'); load(); } },
+  member: async v => { const { data, error } = await sb.rpc('crew_sheet', { p_char: v }); if (error) msg(error.message, true); else { mview = data; render(); } },
+  closemember: () => { mview = null; render(); },
+  openadm: v => openAdm(v),
+  closeadm: () => { adm = null; render(); },
+  saveadm: () => { const g = k => $('#a_' + k).value, n = k => +g(k) || 0;
+    admDo(sb.from('characters').update({ nome: g('nome'), razza: g('razza') || null, classe: g('classe') || null, formazione: g('formazione') || null, formazione2: g('formazione2') || null,
+      pianeta: g('pianeta') || null, tier: n('tier'), forza: n('forza'), agilita: n('agilita'), pf: n('pf'), ferite_max: n('ferite_max'), slot: n('slot'),
+      stato: g('stato'), is_mercante: $('#a_is_mercante').checked, storia: g('storia') }).eq('id', adm.id), 'Scheda salvata'); },
+  addskill: () => { const v = $('#a_addskill').value; if (v) admDo(sb.from('character_skills').insert({ character_id: adm.id, skill_id: v }), 'Abilità aggiunta'); },
+  rmskill: v => { if (adm && confirm('Rimuovere questa abilità dal personaggio?')) admDo(sb.from('character_skills').delete().eq('character_id', adm.id).eq('skill_id', v), 'Abilità rimossa'); },
+  addblock: () => { const b = $('#a_addblock').value; if (!b) return; const t = (S.sk.find(x => x.blocco === b) || {}).tier; admDo(sb.from('character_blocks').insert({ character_id: adm.id, blocco: b, tier: t }), 'Blocco aggiunto'); },
+  rmblock: v => admDo(sb.from('character_blocks').delete().eq('character_id', adm.id).eq('blocco', v), 'Blocco rimosso'),
+  usechar: async v => { if (await rpc('set_active_char', { p_char: v })) { tab = 'scheda'; load(); } },
+  printsheet: () => printSheet(lastSheet.c, lastSheet.ids, lastSheet.inv),
+  transfer: async () => {
+    const to = $('#t_to').value || null, amt = parseInt($('#t_amt').value, 10), cau = $('#t_cau').value;
+    const dest = to ? S.tt.find(x => x.id === to).nome : 'lo staff';
+    if (!amt || amt < 1) return msg('Inserisci un importo valido', true);
+    if (!confirm('Inviare ' + amt + ' crediti a ' + dest + '?')) return;
+    if (await rpc('transfer_credits', { p_to: to, p_amount: amt, p_causale: cau })) { msg('Crediti inviati'); load(); }
+  },
+  tostiva: async v => { if (await rpc('move_item', { p_item: v, p_to: 'stiva' })) { msg('Oggetto in stiva'); load(); } },
+  toco: async v => { if (await rpc('move_item', { p_item: v, p_to: 'con_me' })) { msg('Oggetto nel tuo inventario'); load(); } },
+  setdate: async () => {
+    const d = prompt('Data di consegna (AAAA-MM-GG):'); if (!d) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return msg('Formato data: AAAA-MM-GG', true);
+    for (const id of sel) { const { error } = await sb.rpc('staff_set_order', { p_order: id, p_stato: null, p_data: d }); if (error) return msg(error.message, true); }
+    msg('Data impostata, i giocatori sono stati avvisati'); load();
+  },
+  addinv: () => { const n = $('#a_in').value.trim(); if (!n) return msg('Scrivi il nome dell\'oggetto', true);
+    admDo(sb.from('inventory').insert({ character_id: adm.id, nome: n, descrizione: $('#a_id').value.trim() || null, codice: 'CA-' + Math.random().toString(36).slice(2, 8).toUpperCase() }), 'Oggetto aggiunto'); },
+  rminv: v => { if (confirm('Rimuovere l\'oggetto dall\'inventario?')) admDo(sb.from('inventory').delete().eq('id', v), 'Oggetto rimosso'); },
+  dbopen: v => { tab = 'pg'; openAdm(v); },
+  csv: () => { const t = dbTable(), q = x => '"' + String(x).replace(/"/g, '""') + '"';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [t.head].concat(t.rows.map(r => r.cells)).map(r => r.map(q).join(';')).join('\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'personaggi.csv'; a.click(); },
+  delchar: async v => {
+    const nome = ((S.sch || []).find(x => x.id === v) || (adm && adm.c) || {}).nome || '';
+    if (!confirm('Eliminare definitivamente ' + nome + '? Si perdono scheda, abilità, inventario, ordini e movimenti di crediti. Non si può annullare.')) return;
+    if ((prompt('Per confermare scrivi il nome del personaggio:') || '').trim().toLowerCase() !== nome.trim().toLowerCase()) return msg('Nome diverso: personaggio NON eliminato', true);
+    if (await rpc('staff_delete_character', { p_char: v })) { msg('Personaggio eliminato'); adm = null; load(); }
+  },
+  invite: async () => { const v = $('#i_to') && $('#i_to').value; if (v && await rpc('invite_to_crew', { p_char: v })) { msg('Invito inviato'); load(); } },
+  inv_yes: async v => { if (await rpc('answer_invite', { p_invite: v, p_accept: true })) { msg('Sei entrato nella ciurma'); load(); } },
+  inv_no: async v => { if (await rpc('answer_invite', { p_invite: v, p_accept: false })) { msg('Invito rifiutato'); load(); } },
+  inv_cancel: async v => { if (await rpc('cancel_invite', { p_invite: v })) { msg('Invito annullato'); load(); } },
+  kick: async v => { const m = S.mem.find(x => x.id === v); if (confirm('Rimuovere ' + m.nome + ' dalla ciurma?') && await rpc('remove_from_crew', { p_char: v })) { msg('Membro rimosso'); load(); } },
+  leave: async () => { if (confirm('Lasciare la ciurma? Gli oggetti che hai in stiva tornano nel tuo inventario.') && await rpc('remove_from_crew', { p_char: S.c.id })) { msg('Hai lasciato la ciurma'); load(); } },
+  rename: async () => { const n = prompt('Nome della ciurma:', S.crew.nome); if (!n) return; const t = prompt('Tipo o motto (facoltativo):', S.crew.tipo || '') || ''; if (await rpc('rename_crew', { p_nome: n, p_tipo: t })) { msg('Ciurma aggiornata'); load(); } },
+  add: v => { cart.push(v); confirming = false; msg('Aggiunto al carrello'); render(); },
+  rm: v => { cart.splice(+v, 1); confirming = false; render(); },
+  ask: () => { confirming = true; render(); },
+  back: () => { confirming = false; render(); },
+  send: async () => {
+    if (sending) return;
+    sending = true; render();
+    const ok = await rpc('buy_cart', { p_items: cart });
+    sending = false; confirming = false;
+    if (ok) { cart = []; msg('Ordine inviato'); load(); } else render();
+  },
+  ship: async v => { if (await rpc('buy_ship_upgrade', { p_cat: v })) { msg('Nave potenziata'); load(); } }
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]');
+  if (b && b.tagName === 'A') e.preventDefault();
+  if (b && act[b.dataset.a]) act[b.dataset.a](b.dataset.v);
+});
+
+document.addEventListener('input', e => {
+  if (e.target.dataset.u) { au[e.target.dataset.u] = e.target.value; return; }
+  if (e.target.dataset.f) { const q = e.target.value.toLowerCase(); document.querySelectorAll('[data-s]').forEach(el => { el.style.display = el.dataset.s.includes(q) ? '' : 'none'; }); return; } const k = e.target.dataset.t; if (k) wz[k] = e.target.value; });
+document.addEventListener('change', e => {
+  const k = e.target.dataset.w; if (!k) return;
+  if (k === 'skill') wz.skills = e.target.checked ? [...wz.skills, e.target.value].slice(0, 2) : wz.skills.filter(x => x !== e.target.value);
+  else wz[k] = e.target.value;
+  if (k === 'razza' || k === 'classe' || k === 'formazione') wz.skills = [];
+  if (k === 'formazione') wz.scelta = '';
+  render();
+});
+
+let au = { mode: 'login', step: 1, tipo: 'pg', email: '', pw: '', pw2: '', code: '' };
+function loginView() {
+  $('#who').innerHTML = '';
+  const f = (k, label, t, ac) => `<label>${label}<input data-u="${k}" type="${t || 'text'}" value="${esc(au[k])}" ${ac ? 'autocomplete="' + ac + '"' : ''}></label>`;
+  const link = (t, a, v) => `<a href="#" data-a="${a}" data-v="${v || ''}">${t}</a>`;
+  let body;
+  if (au.mode === 'login') {
+    body = `<h2>Accedi</h2>${f('email', 'Email', 'email', 'username')}${f('pw', 'Password', 'password', 'current-password')}
+      <button class="go" data-a="signin" style="width:100%;margin-top:10px">Entra</button>
+      <p class="mute" style="margin-top:14px">Non hai un account? ${link('Registrati', 'authgo', 'reg')}</p>`;
+  } else {
+    const names = ['Tipo di account', 'Email e password', au.tipo === 'staff' ? 'Codice staff' : 'Codice invito', 'Conferma'];
+    const dots = names.map((n, i) => `<span class="tag" style="${i + 1 === au.step ? 'background:var(--ink);color:#fff' : ''}">${i + 1}</span>`).join(' ');
+    const back = au.step > 1 ? '<button class="go" style="background:#6b624d" data-a="regback">Indietro</button>' : '<span></span>';
+    let inner, next = '<button class="go" data-a="regnext">Avanti</button>';
+    if (au.step === 1) { next = ''; inner = `<p>Che tipo di account vuoi creare?</p>
+      <button class="go" data-a="pickTipo" data-v="pg" style="width:100%;margin:6px 0">Sono un giocatore</button>
+      <button class="go" data-a="pickTipo" data-v="staff" style="width:100%;margin:6px 0;background:#6b624d">Faccio parte dello staff</button>`; }
+    else if (au.step === 2) inner = `${f('email', 'Email', 'email', 'username')}${f('pw', 'Password (almeno 8 caratteri)', 'password', 'new-password')}${f('pw2', 'Ripeti la password', 'password', 'new-password')}`;
+    else if (au.step === 3) inner = au.tipo === 'staff'
+      ? `<p>Inserisci il codice staff che ti ha dato un altro membro dello staff.</p>${f('code', 'Codice staff')}`
+      : `<p>Se lo staff ha già creato il tuo personaggio, inserisci qui il codice invito. Se non lo hai, lascia vuoto: potrai creare il personaggio dopo l'accesso.</p>${f('code', 'Codice invito (facoltativo)')}`;
+    else { next = '<button class="go" data-a="signup">Crea account</button>'; inner = `<p>Controlla i dati:</p><p><b>Tipo:</b> ${au.tipo === 'staff' ? 'Staff' : 'Giocatore'}<br><b>Email:</b> ${esc(au.email)}<br><b>Codice:</b> ${esc(au.code || 'nessuno')}</p>`; }
+    body = `<h2>Registrati</h2><p class="mute">Passo ${au.step} di 4 · ${names[au.step - 1]} ${dots}</p>${inner}
+      <div class="row" style="margin-top:12px">${back}${next}</div><p class="mute" style="margin-top:14px">Hai già un account? ${link('Accedi', 'authgo', 'login')}</p>`;
+  }
+  $('#app').innerHTML = `<div class="card">${body}</div>`;
+}
+Object.assign(act, {
+  authgo: v => { au.mode = v; au.step = 1; loginView(); },
+  pickTipo: v => { au.tipo = v; au.step = 2; loginView(); },
+  regback: () => { au.step--; loginView(); },
+  regnext: () => {
+    if (au.step === 2) {
+      if (!/^\S+@\S+\.\S+$/.test(au.email.trim())) return msg('Inserisci un\'email valida', true);
+      if (au.pw.length < 8) return msg('La password deve avere almeno 8 caratteri', true);
+      if (au.pw !== au.pw2) return msg('Le due password non coincidono', true);
+    }
+    if (au.step === 3 && au.tipo === 'staff' && !au.code.trim()) return msg('Per un account staff serve il codice', true);
+    au.step++; loginView();
+  },
+  signin: async () => { const { error } = await sb.auth.signInWithPassword({ email: au.email.trim(), password: au.pw }); if (error) msg('Email o password non corretti', true); },
+  signup: async () => {
+    const code = au.code.trim(), data = code ? (au.tipo === 'staff' ? { staff_code: code } : { invite_code: code }) : {};
+    const { data: r, error } = await sb.auth.signUp({ email: au.email.trim(), password: au.pw, options: { data } });
+    if (error) return msg(error.message, true);
+    if (r.session) return;
+    au = { mode: 'login', step: 1, tipo: 'pg', email: au.email.trim(), pw: '', pw2: '', code: '' };
+    msg('Account creato. Se richiesto, conferma l\'email, poi accedi.'); loginView();
+  }
+});
+
+sb.auth.onAuthStateChange((_ev, session) => {
+  uid = session ? session.user.id : null;
+  if (!uid) { cart = []; confirming = false; }
+  uid ? load() : loginView();
+});
+</script>
+</body>
+</html>
